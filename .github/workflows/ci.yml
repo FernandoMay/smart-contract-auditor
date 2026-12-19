@@ -5,7 +5,7 @@ on:
   pull_request:
     branches: [master]
 jobs:
-  build:
+  core-engine:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -15,3 +15,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build
       - run: cargo test
+
+  ai-module:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-module
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install fastapi httpx pytest pydantic uvicorn
+      - run: python -m pytest -q

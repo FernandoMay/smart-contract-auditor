@@ -1,13 +1,11 @@
-import pytest
-from unittest.mock import MagicMock
 import sys
+from pathlib import Path
 
-sys.modules["torch"] = MagicMock()
-sys.modules["transformers"] = MagicMock()
-
-sys.path.insert(0, __file__.rsplit("\\", 1)[0])
-from main import app, Vulnerability, AuditResponse
+import pytest
 from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from main import app, analyze_source, Vulnerability, AuditResponse
 
 
 @pytest.fixture
@@ -21,22 +19,37 @@ class TestAIEndpoints:
         assert resp.status_code == 200
         assert resp.json() == {"status": "ok"}
 
-    def test_analyze_solidity(self, client):
-        resp = client.post("/analyze", json={"source_code": "contract Test {}", "language": "solidity"})
+    def test_analyze_flags_tx_origin_and_transfer(self, client):
+        source = "function withdraw() public { require(tx.origin == msg.sender); payable(msg.sender).transfer(1); }"
+        resp = client.post("/analyze", json={"source_code": source, "language": "solidity"})
         assert resp.status_code == 200
         data = resp.json()
-        assert "vulnerabilities" in data
-        assert "summary" in data
-        assert len(data["vulnerabilities"]) == 2
-        assert data["vulnerabilities"][0]["name"] == "Patrón de Reentrancia Potencial"
+        names = [v["name"] for v in data["vulnerabilities"]]
+        assert any("tx.origin" in n for n in names)
+        assert any("Transferencia" in n for n in names)
+        assert all(v["line"] for v in data["vulnerabilities"])
 
-    def test_analyze_rust(self, client):
-        resp = client.post("/analyze", json={"source_code": "fn main() {}", "language": "rust"})
-        assert resp.status_code == 200
+    def test_analyze_rust_flags_unwrap(self, client):
+        resp = client.post(
+            "/analyze",
+            json={"source_code": "fn f() { let x = y.unwrap(); }", "language": "rust"},
+        )
+        data = resp.json()
+        assert any("unwrap" in v["name"] for v in data["vulnerabilities"])
 
-    def test_analyze_cairo(self, client):
-        resp = client.post("/analyze", json={"source_code": "func main(){}", "language": "cairo"})
-        assert resp.status_code == 200
+    def test_analyze_clean_source(self, client):
+        resp = client.post(
+            "/analyze",
+            json={"source_code": "fn add(a: i32, b: i32) -> i32 { a + b }", "language": "rust"},
+        )
+        data = resp.json()
+        assert data["vulnerabilities"] == []
+        assert "no garantiza" in data["summary"]
+
+    def test_findings_have_line_numbers(self):
+        findings = analyze_source("let a = 1;\nlet b = c.unwrap();")
+        assert len(findings) == 1
+        assert findings[0].line == 2
 
 
 class TestPydanticModels:
